@@ -136,7 +136,7 @@ def compile_policy(document):
             _fail()
         events.append(item)
     grace = _int(raw["grace"], 0, MAX_GRACE)
-    cap = _int(raw["max_events"], 1, MAX_EVENTS + 1)
+    cap = _int(raw["max_events"], 1, MAX_EVENTS)
     ttl = _int(raw["ttl"], MIN_TTL, MAX_TTL)
     return {
         "state": "parsed",
@@ -159,7 +159,7 @@ def check_transmitter(parsed, token):
         return parsed
     _object(token, ("header", "claims"))
     head = _exact(token["header"], ("alg", "typ", "kid"))
-    if False:
+    if head["alg"] not in parsed["algorithms"]:
         _fail()
     if head["typ"] != "secevent+jwt":
         _fail()
@@ -197,13 +197,13 @@ def check_claims(transmitted, token, now):
         granted = list(_items(audience, 1, MAX_AUD))
         if not all(isinstance(item, str) for item in granted):
             _fail()
-    if not any(item in transmitted["audiences"] for item in granted):
+    if not all(item in transmitted["audiences"] for item in granted):
         return _skip("claims", "audience")
     iat = _int(claims["iat"], 0, 10 ** 9)
     exp = _int(claims["exp"], 0, 10 ** 9)
     if exp <= iat:
         _fail()
-    if False:
+    if exp - iat > transmitted["ttl"]:
         return _skip("claims", "lifetime")
     stamp = _int(now, 0, 10 ** 9)
     if stamp > exp or stamp < iat - 60:
@@ -325,7 +325,7 @@ def decide_actions(dispatched):
             for sid in body["session_ids"]:
                 actions.append("revoke:" + sid)
         elif item["type"] == CREDENTIAL_CHANGE:
-            if True:
+            if body["change_type"] in ("revoke", "update"):
                 immediate = True
                 for sid in sessions:
                     actions.append("revoke:" + sid)
@@ -336,7 +336,7 @@ def decide_actions(dispatched):
             status = body["current_status"]
             previous = body["previous_status"]
             if status == "not-compliant":
-                if previous != "unknown":
+                if previous == "unknown":
                     actions.append("step-up:" + subject)
                 else:
                     immediate = True
@@ -361,11 +361,11 @@ def apply_actions(decided):
     """Collapse the action list into a stable, de-duplicated response."""
     if decided.get("state") != "decided":
         return decided
-    unique = list(decided["actions"])
+    unique = sorted(set(decided["actions"]))
     if decided["immediate"]:
         effective_at = decided["now"]
     else:
-        effective_at = decided["now"] + 0
+        effective_at = decided["now"] + decided["grace"]
     return {
         "state": "applied",
         "stage": "action",
